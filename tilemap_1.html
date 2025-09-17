@@ -1,0 +1,816 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Hex Map Editor</title>
+  <style>
+    :root{
+      --panel-bg: #111827;
+      --panel-fg: #e6eef8;
+      --accent: #2563eb;
+      --muted: #94a3b8;
+      --tile-stroke: rgba(0,0,0,0.35);
+    }
+    html,body{
+      height:100%;
+      margin:0;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+      background: linear-gradient(180deg,#081124 0%, #092033 100%);
+      color:var(--panel-fg);
+      -webkit-font-smoothing:antialiased;
+      -moz-osx-font-smoothing:grayscale;
+    }
+    .app{
+      display:flex;
+      height:100vh;
+      gap:12px;
+      padding:12px;
+      box-sizing:border-box;
+    }
+    /* Управляющая панель */
+    .panel{
+      width:320px;
+      max-width:40%;
+      background: linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.01));
+      border-radius:10px;
+      padding:12px;
+      box-sizing:border-box;
+      display:flex;
+      flex-direction:column;
+      gap:12px;
+      box-shadow:0 6px 18px rgba(2,6,23,0.6);
+    }
+    .panel h2{
+      margin:0;
+      font-size:16px;
+      color:var(--panel-fg);
+      display:flex;
+      align-items:center;
+      gap:8px;
+    }
+    .row{
+      display:flex;
+      gap:8px;
+      align-items:center;
+      flex-wrap:wrap;
+    }
+    label{ font-size:13px; color:var(--muted); }
+    input[type="number"], input[type="text"], textarea{
+      background:rgba(255,255,255,0.03);
+      border:1px solid rgba(255,255,255,0.04);
+      color:var(--panel-fg);
+      padding:8px;
+      border-radius:6px;
+      box-sizing:border-box;
+      outline:none;
+    }
+    input[type="number"]{ width:80px; }
+    button{
+      background:var(--accent);
+      color:white;
+      padding:8px 10px;
+      border-radius:8px;
+      border:0;
+      cursor:pointer;
+      box-shadow:0 6px 14px rgba(37,99,235,0.12);
+    }
+    button.ghost{
+      background:transparent;
+      border:1px solid rgba(255,255,255,0.06);
+      color:var(--panel-fg);
+      box-shadow:none;
+    }
+    .small{ padding:6px 8px; font-size:13px; border-radius:6px; }
+    .muted{ color:var(--muted); font-size:13px; }
+    .flex-between{ display:flex; justify-content:space-between; align-items:center; gap:8px; }
+    textarea{ min-height:120px; resize:vertical; width:100%; font-family:monospace; font-size:13px; color:var(--panel-fg); }
+
+    /* Map area */
+    .map-wrap{
+      flex:1;
+      position:relative;
+      min-width:0;
+      border-radius:10px;
+      overflow:hidden;
+      display:flex;
+      flex-direction:column;
+      background:linear-gradient(180deg, rgba(255,255,255,0.02) 0%, rgba(255,255,255,0.01) 100%);
+      box-shadow:0 6px 18px rgba(2,6,23,0.6);
+    }
+    .map-toolbar{
+      display:flex;
+      gap:8px;
+      padding:8px;
+      align-items:center;
+      background:linear-gradient(180deg, rgba(2,6,23,0.6), rgba(10,20,40,0.4));
+    }
+    .map-canvas{
+      flex:1;
+      position:relative;
+      overflow:hidden;
+      touch-action: none; /* prevent gestures interfering */
+    }
+    svg{
+      width:100%;
+      height:100%;
+      display:block;
+      background: linear-gradient(180deg, rgba(0,0,0,0.02), rgba(0,0,0,0.00));
+      cursor:grab;
+    }
+    svg:active{ cursor:grabbing; }
+
+    /* tile UI previews */
+    .layer-row{ display:flex; gap:8px; align-items:center; }
+    .layer-preview{
+      width:48px; height:48px;
+      border-radius:6px;
+      overflow:hidden;
+      border:1px solid rgba(255,255,255,0.04);
+      background:linear-gradient(180deg,#0c1220,#071028);
+      display:flex; align-items:center; justify-content:center;
+    }
+    .layer-preview img{ width:100%; height:100%; object-fit:cover; display:block; }
+
+    .helper{ font-size:13px; color:var(--muted); }
+
+    @media (max-width:900px){
+      .app{ flex-direction:column; padding:10px; }
+      .panel{ width:100%; max-width:100%; order:2; }
+      .map-wrap{ order:1; height:60vh; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="panel" id="panel">
+      <h2>Hex Map Editor</h2>
+
+      <div>
+        <div class="row">
+          <label>Cols</label>
+          <input id="inputCols" type="number" min="1" value="10" />
+          <label>Rows</label>
+          <input id="inputRows" type="number" min="1" value="8" />
+          <label>Hex size</label>
+          <input id="inputSize" type="number" min="10" value="48" />
+          <button id="btnGenerate" class="small">Generate</button>
+        </div>
+        <div class="helper">Клик по карте: выбрать/создать тайл. Пробел+клик: добавить тайл. Пан - перетаскивание, зум - колесо.</div>
+      </div>
+
+      <div>
+        <div class="flex-between">
+          <label>Выбранный тайл</label>
+          <div class="muted" id="selectedCoords">нет</div>
+        </div>
+
+        <div id="tileEditor" style="display:none; gap:8px;">
+          <div class="row">
+            <label>Color</label>
+            <input id="tileColor" type="text" placeholder="#5c7" />
+            <label>Walkable</label>
+            <select id="tileWalk">
+              <option value="true">true</option>
+              <option value="false">false</option>
+            </select>
+          </div>
+
+          <div>
+            <label>JSON данных (можно отредактировать)</label>
+            <textarea id="tileJson"></textarea>
+          </div>
+
+          <div>
+            <label>Слои спрайтов (URL). Оставьте пустым чтобы убрать слой.</label>
+            <div style="display:flex; flex-direction:column; gap:6px;">
+              <div class="layer-row">
+                <div class="layer-preview" id="preview0"></div>
+                <input id="layer0" type="text" placeholder="Layer 0 URL" />
+              </div>
+              <div class="layer-row">
+                <div class="layer-preview" id="preview1"></div>
+                <input id="layer1" type="text" placeholder="Layer 1 URL" />
+              </div>
+              <div class="layer-row">
+                <div class="layer-preview" id="preview2"></div>
+                <input id="layer2" type="text" placeholder="Layer 2 URL" />
+              </div>
+              <div class="layer-row">
+                <div class="layer-preview" id="preview3"></div>
+                <input id="layer3" type="text" placeholder="Layer 3 URL" />
+              </div>
+            </div>
+          </div>
+
+          <div class="row">
+            <button id="btnSaveTile">Сохранить</button>
+            <button id="btnDeleteTile" class="ghost">Удалить</button>
+            <button id="btnCenterTile" class="small">Центрировать</button>
+          </div>
+        </div>
+
+      </div>
+
+      <div>
+        <label>Операции карты</label>
+        <div class="row">
+          <button id="btnExport" class="small ghost">Экспорт JSON</button>
+          <button id="btnImport" class="small ghost">Импорт JSON</button>
+          <input id="fileInput" type="file" style="display:none" accept=".json" />
+        </div>
+      </div>
+
+      <div style="margin-top:auto;">
+        <div class="muted">centerOnTile(q,r) можно вызвать в консоли.</div>
+      </div>
+    </div>
+
+    <div class="map-wrap">
+      <div class="map-toolbar">
+        <div class="muted">Пан: тач/мышь. Зум: колесо. Клик: выбрать/создать. Пробел+клик — принудительно добавить.</div>
+        <div style="margin-left:auto; display:flex; gap:8px; align-items:center;">
+          <button id="btnFit" title="Fit to content" class="small ghost">Fit</button>
+          <button id="btnReset" title="Reset view" class="small">Reset</button>
+        </div>
+      </div>
+      <div class="map-canvas" id="mapCanvas">
+        <svg id="svgRoot" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <clipPath id="hexClip">
+              <!-- reused shape - actual coordinates not used -->
+            </clipPath>
+          </defs>
+          <g id="gridGroup"></g>
+        </svg>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ==========================
+    // Hex map editor
+    // ==========================
+    (function(){
+      // DOM
+      const svg = document.getElementById('svgRoot');
+      const gridGroup = document.getElementById('gridGroup');
+      const inputCols = document.getElementById('inputCols');
+      const inputRows = document.getElementById('inputRows');
+      const inputSize = document.getElementById('inputSize');
+      const btnGenerate = document.getElementById('btnGenerate');
+      const mapCanvas = document.getElementById('mapCanvas');
+      const selectedCoordsEl = document.getElementById('selectedCoords');
+      const tileEditor = document.getElementById('tileEditor');
+      const tileJsonEl = document.getElementById('tileJson');
+      const tileColorEl = document.getElementById('tileColor');
+      const tileWalkEl = document.getElementById('tileWalk');
+      const layerInputs = [document.getElementById('layer0'),document.getElementById('layer1'),document.getElementById('layer2'),document.getElementById('layer3')];
+      const layerPreviews = [document.getElementById('preview0'),document.getElementById('preview1'),document.getElementById('preview2'),document.getElementById('preview3')];
+      const btnSaveTile = document.getElementById('btnSaveTile');
+      const btnDeleteTile = document.getElementById('btnDeleteTile');
+      const btnCenterTile = document.getElementById('btnCenterTile');
+      const btnReset = document.getElementById('btnReset');
+      const btnFit = document.getElementById('btnFit');
+      const btnExport = document.getElementById('btnExport');
+      const btnImport = document.getElementById('btnImport');
+      const fileInput = document.getElementById('fileInput');
+
+      // State
+      let mapTiles = new Map(); // key "q,r" => tile object
+      let hexSize = parseFloat(inputSize.value) || 48;
+      let cols = parseInt(inputCols.value) || 10;
+      let rows = parseInt(inputRows.value) || 8;
+
+      let selectedKey = null;
+
+      // transform
+      let pan = {x: 0, y: 0};
+      let scale = 1;
+
+      // pointer drag state for panning
+      let isDragging = false;
+      let dragStart = null;
+      let panStart = null;
+
+      // Some helpers for pointy-top hex layout
+      const SQRT3 = Math.sqrt(3);
+
+      function axialToPixel(q, r, size = hexSize){
+        // pointy-top
+        const x = size * SQRT3 * (q + r/2);
+        const y = size * 3/2 * r;
+        return {x, y};
+      }
+
+      function pixelToAxial(px, py, size = hexSize){
+        // invert transform
+        const qf = ( (SQRT3/3 * px) - (1/3 * py) ) / size;
+        const rf = ( (2/3) * py ) / size;
+        return hexRound({x:qf, z:rf, y: -qf - rf});
+      }
+
+      function hexRound(frac){
+        // convert axial fractional to cube coords for rounding
+        // frac has x=q, z=r, y=-q-r
+        let rx = Math.round(frac.x);
+        let ry = Math.round(frac.y);
+        let rz = Math.round(frac.z);
+
+        const x_diff = Math.abs(rx - frac.x);
+        const y_diff = Math.abs(ry - frac.y);
+        const z_diff = Math.abs(rz - frac.z);
+
+        if (x_diff > y_diff && x_diff > z_diff) {
+          rx = -ry - rz;
+        } else if (y_diff > z_diff) {
+          ry = -rx - rz;
+        } else {
+          rz = -rx - ry;
+        }
+        // convert back to axial q=rx, r=rz
+        return {q: rx, r: rz};
+      }
+
+      function keyFor(q,r){ return q + ',' + r; }
+
+      function defaultTile(q,r){
+        return {
+          q, r,
+          data: {
+            name: `Tile ${q},${r}`,
+            color: randomPastel(q,r),
+            walkable: true
+          },
+          layers: ["","","",""]
+        };
+      }
+
+      function randomPastel(a,b){
+        // deterministic-ish based on coords
+        const seed = Math.abs((a*73856093) ^ (b*19349663)) % 360;
+        return `hsl(${seed} 60% 60%)`;
+      }
+
+      // Rendering
+      function clearSvg(){
+        while (gridGroup.firstChild) gridGroup.removeChild(gridGroup.firstChild);
+      }
+
+      function drawHexPolygon(cx, cy, size){
+        const points = [];
+        for (let i=0;i<6;i++){
+          const angle = Math.PI/180 * (60 * i - 30); // pointy-top
+          const x = cx + size * Math.cos(angle);
+          const y = cy + size * Math.sin(angle);
+          points.push(`${x},${y}`);
+        }
+        return points.join(' ');
+      }
+
+      function render(){
+        clearSvg();
+        // Set group transform according to pan/scale
+        gridGroup.setAttribute('transform', `translate(${pan.x},${pan.y}) scale(${scale})`);
+        // For each tile, render a group
+        for (const [key, tile] of mapTiles.entries()){
+          const {q,r,data,layers} = tile;
+          const p = axialToPixel(q,r,hexSize);
+          const g = document.createElementNS('http://www.w3.org/2000/svg','g');
+          g.setAttribute('data-key', key);
+          g.setAttribute('transform', `translate(${p.x},${p.y})`);
+          g.style.cursor = 'pointer';
+
+          // background polygon (fill from data.color)
+          const poly = document.createElementNS('http://www.w3.org/2000/svg','polygon');
+          poly.setAttribute('points', drawHexPolygon(0,0,hexSize));
+          poly.setAttribute('fill', data.color || '#234');
+          poly.setAttribute('stroke', 'rgba(0,0,0,0.35)');
+          poly.setAttribute('stroke-width', '1');
+          poly.setAttribute('pointer-events', 'visiblePainted');
+          g.appendChild(poly);
+
+          // For each layer, if has url add image clipped to hex
+          // To clip, use mask: draw same polygon path and use clipPath via unique id
+          const clipId = `clip-${key.replace(',','-')}`;
+          // create clipPath defs inline using <defs> under group to avoid global id collisions
+          const defs = document.createElementNS('http://www.w3.org/2000/svg','defs');
+          const cp = document.createElementNS('http://www.w3.org/2000/svg','clipPath');
+          cp.setAttribute('id', clipId);
+          const polyForClip = document.createElementNS('http://www.w3.org/2000/svg','polygon');
+          polyForClip.setAttribute('points', drawHexPolygon(0,0,hexSize));
+          cp.appendChild(polyForClip);
+          defs.appendChild(cp);
+          g.appendChild(defs);
+
+          for (let li=0; li<4; li++){
+            const url = layers[li];
+            if (url){
+              const img = document.createElementNS('http://www.w3.org/2000/svg','image');
+              // place image centered and sized to hex bounding box
+              const w = hexSize * 2;
+              const h = hexSize * 2;
+              img.setAttribute('href', url);
+              img.setAttribute('x', -w/2);
+              img.setAttribute('y', -h/2);
+              img.setAttribute('width', w);
+              img.setAttribute('height', h);
+              img.setAttribute('preserveAspectRatio','xMidYMid slice');
+              img.setAttribute('clip-path', `url(#${clipId})`);
+              img.setAttribute('data-layer', li);
+              g.appendChild(img);
+            }
+          }
+
+          // outline stroke on top
+          const outline = document.createElementNS('http://www.w3.org/2000/svg','polygon');
+          outline.setAttribute('points', drawHexPolygon(0,0,hexSize));
+          outline.setAttribute('fill','none');
+          outline.setAttribute('stroke', 'rgba(0,0,0,0.45)');
+          outline.setAttribute('stroke-width', '1');
+          g.appendChild(outline);
+
+          // attach events
+          g.addEventListener('pointerdown', (ev) => {
+            ev.stopPropagation();
+            // left click selects
+            selectTileByKey(key);
+          });
+
+          gridGroup.appendChild(g);
+        }
+      }
+
+      // Selection and editor
+      function selectTileByKey(key){
+        const tile = mapTiles.get(key);
+        if (!tile) return;
+        selectedKey = key;
+        selectedCoordsEl.textContent = key;
+        tileEditor.style.display = 'flex';
+        tileJsonEl.value = JSON.stringify(tile.data, null, 2);
+        tileColorEl.value = tile.data.color || '';
+        tileWalkEl.value = (typeof tile.data.walkable !== 'undefined') ? String(tile.data.walkable) : 'true';
+        for (let i=0;i<4;i++){
+          layerInputs[i].value = tile.layers[i] || '';
+          renderPreview(i, tile.layers[i]);
+        }
+      }
+
+      function renderPreview(index, url){
+        const cont = layerPreviews[index];
+        cont.innerHTML = '';
+        if (url){
+          const img = document.createElement('img');
+          img.src = url;
+          img.onload = ()=>{};
+          img.onerror = ()=>{};
+          cont.appendChild(img);
+        } else {
+          // show placeholder color
+          const pl = document.createElement('div');
+          pl.style.width = '100%';
+          pl.style.height = '100%';
+          pl.style.background = 'linear-gradient(135deg,#0b1220,#061027)';
+          cont.appendChild(pl);
+        }
+      }
+
+      btnSaveTile.addEventListener('click', ()=>{
+        if (!selectedKey) return;
+        const tile = mapTiles.get(selectedKey);
+        if (!tile) return;
+        try {
+          const parsed = JSON.parse(tileJsonEl.value);
+          tile.data = parsed;
+        } catch(e){
+          alert('JSON parse error: ' + e.message);
+          return;
+        }
+        tile.data.color = tileColorEl.value || tile.data.color;
+        tile.data.walkable = (tileWalkEl.value === 'true');
+        for (let i=0;i<4;i++){
+          tile.layers[i] = layerInputs[i].value.trim();
+        }
+        mapTiles.set(selectedKey, tile);
+        render();
+        selectTileByKey(selectedKey);
+      });
+
+      btnDeleteTile.addEventListener('click', ()=>{
+        if (!selectedKey) return;
+        if (!confirm('Удалить тайл ' + selectedKey + '?')) return;
+        mapTiles.delete(selectedKey);
+        selectedKey = null;
+        tileEditor.style.display = 'none';
+        selectedCoordsEl.textContent = 'нет';
+        render();
+      });
+
+      btnCenterTile.addEventListener('click', ()=>{
+        if (!selectedKey) return;
+        const [q,r] = selectedKey.split(',').map(Number);
+        centerOnTile(q,r, true);
+      });
+
+      // Map generation
+      btnGenerate.addEventListener('click', ()=>{
+        cols = Math.max(1, parseInt(inputCols.value) || 10);
+        rows = Math.max(1, parseInt(inputRows.value) || 8);
+        hexSize = Math.max(8, parseFloat(inputSize.value) || 48);
+        mapTiles.clear();
+        // simple rectangular axial grid
+        for (let r=0;r<rows;r++){
+          for (let q=0;q<cols;q++){
+            const tile = defaultTile(q, r);
+            mapTiles.set(keyFor(q,r), tile);
+          }
+        }
+        // reset view
+        fitToContent();
+        render();
+      });
+
+      // panning / pointer interactions
+      svg.addEventListener('pointerdown', (ev) => {
+        // global down for panning; if click on background create/select tile handled separately
+        isDragging = true;
+        dragStart = {x: ev.clientX, y: ev.clientY};
+        panStart = {x: pan.x, y: pan.y};
+        svg.setPointerCapture(ev.pointerId);
+      });
+
+      svg.addEventListener('pointermove', (ev) => {
+        if (!isDragging) return;
+        const dx = ev.clientX - dragStart.x;
+        const dy = ev.clientY - dragStart.y;
+        pan.x = panStart.x + dx;
+        pan.y = panStart.y + dy;
+        render(); // fast enough for small maps
+      });
+
+      window.addEventListener('pointerup', (ev) => {
+        isDragging = false;
+      });
+
+     // click on svg background: compute tile coords; allow adding
+      svg.addEventListener('click', (ev) => {
+        // if click landed on a tile group, its pointerdown handler already selected
+        // but if clicked on background, event target may be svg or rect; handle:
+        const target = ev.target;
+        // only handle when clicking on svg root
+        if (target && (target === svg || target === gridGroup || target.nodeName === 'g' || target.nodeName === 'defs' || target.nodeName === 'svg')) {
+          // compute point in map coordinates (account transform)
+          const pt = svg.createSVGPoint();
+          pt.x = ev.clientX;
+          pt.y = ev.clientY;
+          const svgRect = svg.getBoundingClientRect();
+          // convert screen to svg user coordinates
+          pt.x = ev.clientX - svgRect.left;
+          pt.y = ev.clientY - svgRect.top;
+          // adjust for transform (pan/scale)
+          const x = (pt.x - pan.x) / scale;
+          const y = (pt.y - pan.y) / scale;
+
+          const axial = pixelToAxial(x, y, hexSize);
+          const q = axial.q;
+          const r = axial.r;
+          const k = keyFor(q,r);
+          const adding = ev.shiftKey || ev.ctrlKey || ev.altKey || ev.metaKey || ev.code === 'Space' || ev.getModifierState && ev.getModifierState('Alt'); // allow many combos; but better explicitly allow space detection below
+
+          // space key detection: we need to track if space is pressed
+          if (spaceDown || ev.shiftKey) {
+            // add new tile even if absent
+            if (!mapTiles.has(k)){
+              const tile = defaultTile(q,r);
+              mapTiles.set(k, tile);
+              render();
+            }
+            selectTileByKey(k);
+            return;
+          }
+
+          // otherwise: if exists select; else create and select
+          if (mapTiles.has(k)){
+            selectTileByKey(k);
+          } else {
+            // create tile on click (normal behavior) - user requested this in requirements
+            const tile = defaultTile(q,r);
+            mapTiles.set(k, tile);
+            render();
+            selectTileByKey(k);
+          }
+        }
+      });
+
+      // track space pressed
+      let spaceDown = false;
+      window.addEventListener('keydown', (e) => {
+        if (e.code === 'Space') {
+          spaceDown = true;
+          e.preventDefault();
+        }
+      });
+      window.addEventListener('keyup', (e) => {
+        if (e.code === 'Space') {
+          spaceDown = false;
+          e.preventDefault();
+        }
+      });
+
+      // wheel for zoom with focus under cursor
+      svg.addEventListener('wheel', (ev) => {
+        ev.preventDefault();
+        const delta = -ev.deltaY;
+        const zoomFactor = Math.exp(delta * 0.001); // smooth
+        const rect = svg.getBoundingClientRect();
+        // point under cursor in svg coords
+        const sx = ev.clientX - rect.left;
+        const sy = ev.clientY - rect.top;
+        // convert to map coords pre-zoom
+        const mx = (sx - pan.x) / scale;
+        const my = (sy - pan.y) / scale;
+        // apply scale
+        scale = Math.max(0.2, Math.min(4, scale * zoomFactor));
+        // adjust pan so that mx,my remains under cursor
+        pan.x = sx - mx * scale;
+        pan.y = sy - my * scale;
+        render();
+      }, {passive:false});
+
+// centerOnTile(q,r) function exposed globally
+      window.centerOnTile = function(q, r, animated = true){
+        if (typeof q !== 'number' || typeof r !== 'number') {
+          console.warn('centerOnTile expects numbers: centerOnTile(q,r,[animated])');
+          return;
+        }
+        const p = axialToPixel(q,r,hexSize);
+        // center tile to center of svg viewport
+        const rect = svg.getBoundingClientRect();
+        const cx = rect.width / 2;
+        const cy = rect.height / 2;
+        // compute new pan such that after transform, p maps to center
+        const targetPanX = cx - p.x * scale;
+        const targetPanY = cy - p.y * scale;
+        if (!animated){
+          pan.x = targetPanX; pan.y = targetPanY;
+          render();
+          return;
+        }
+        // animate
+        const start = {x: pan.x, y: pan.y};
+        const end = {x: targetPanX, y: targetPanY};
+        const dur = 400;
+        const t0 = performance.now();
+        function anim(t){
+          const tt = Math.min(1, (t - t0)/dur);
+          const ease = tt<.5 ? 2*tt*tt : -1 + (4 - 2*tt)*tt;
+          pan.x = start.x + (end.x - start.x) * ease;
+          pan.y = start.y + (end.y - start.y) * ease;
+          render();
+          if (tt < 1) requestAnimationFrame(anim);
+        }
+        requestAnimationFrame(anim);
+      };
+
+      // helper: fit to content
+      function fitToContent(){
+        if (mapTiles.size === 0) {
+          // center at origin
+          pan.x = svg.clientWidth / 2;
+          pan.y = svg.clientHeight / 2;
+          scale = 1;
+          render();
+          return;
+        }
+        // compute bounding box of tiles in pixel coords
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const tile of mapTiles.values()){
+          const p = axialToPixel(tile.q, tile.r, hexSize);
+          minX = Math.min(minX, p.x - hexSize);
+          maxX = Math.max(maxX, p.x + hexSize);
+          minY = Math.min(minY, p.y - hexSize);
+          maxY = Math.max(maxY, p.y + hexSize);
+        }
+        const width = maxX - minX;
+        const height = maxY - minY;
+        const rect = svg.getBoundingClientRect();
+        const margin = 40;
+        const availW = rect.width - margin*2;
+        const availH = rect.height - margin*2;
+        const scaleX = availW / width;
+        const scaleY = availH / height;
+        const newScale = Math.max(0.2, Math.min(2.5, Math.min(scaleX, scaleY)));
+        scale = newScale;
+        // center bounding box to viewport center
+        const cx = rect.width / 2;
+        const cy = rect.height / 2;
+        const centerX = (minX + maxX) / 2;
+        const centerY = (minY + maxY) / 2;
+        pan.x = cx - centerX * scale;
+        pan.y = cy - centerY * scale;
+        render();
+      }
+      
+      // buttons
+      btnReset.addEventListener('click', ()=>{
+        pan = {x: svg.clientWidth/2, y: svg.clientHeight/2};
+        scale = 1;
+        render();
+      });
+
+      btnFit.addEventListener('click', ()=>{
+        fitToContent();
+      });
+
+      // export/import
+      btnExport.addEventListener('click', ()=>{
+        const data = {
+          hexSize,
+          tiles: Array.from(mapTiles.values())
+        };
+        const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'hexmap.json';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      });
+
+      btnImport.addEventListener('click', ()=>{
+        fileInput.click();
+      });
+
+      fileInput.addEventListener('change', (ev)=>{
+        const f = ev.target.files[0];
+        if (!f) return;
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          try {
+            const parsed = JSON.parse(e.target.result);
+            if (parsed.hexSize) hexSize = parsed.hexSize;
+            mapTiles.clear();
+            if (Array.isArray(parsed.tiles)){
+              for (const t of parsed.tiles){
+                const k = keyFor(t.q, t.r);
+                mapTiles.set(k, t);
+              }
+            }
+            inputSize.value = hexSize;
+            render();
+            fitToContent();
+          } catch(err){
+            alert('Import error: ' + err.message);
+          }
+        };
+        reader.readAsText(f);
+      });
+
+      // initial generation
+      btnGenerate.click();
+
+      // expose map operations to console for debugging
+      window._hexMapAPI = {
+        mapTiles,
+        addTile(q,r, override){
+          const k = keyFor(q,r);
+          const tile = override || defaultTile(q,r);
+          mapTiles.set(k, tile);
+          render();
+        },
+        removeTile(q,r){
+          mapTiles.delete(keyFor(q,r));
+          render();
+        },
+        centerOnTile,
+        render,
+        fitToContent
+      };
+
+      // Resize observer to adjust view on container size changes
+      const ro = new ResizeObserver(()=>{
+        render();
+      });
+      ro.observe(svg);
+
+      // initial pan center
+      pan = {x: svg.clientWidth/2, y: svg.clientHeight/2};
+      render();
+
+      // small touch: double click to center on tile
+      svg.addEventListener('dblclick', (ev)=> {
+        const rect = svg.getBoundingClientRect();
+        const sx = ev.clientX - rect.left;
+        const sy = ev.clientY - rect.top;
+        const x = (sx - pan.x) / scale;
+        const y = (sy - pan.y) / scale;
+        const axial = pixelToAxial(x, y, hexSize);
+        centerOnTile(axial.q, axial.r, true);
+      });
+    })();
+  </script>
+</body>
+</html>
